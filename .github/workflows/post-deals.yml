@@ -1,0 +1,117 @@
+name: Post Deals to Threads
+
+on:
+  schedule:
+    # 1日4回実行（JST 07:30 / 12:15 / 18:30 / 21:15）
+    # デフォルト MAX_POSTS_PER_RUN=2 / MAX_POSTS_PER_DAY=8 で安全な1日5〜8件ペースを維持
+    - cron: "30 22 * * *"
+    - cron: "15 3 * * *"
+    - cron: "30 9 * * *"
+    - cron: "15 12 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "テスト実行（実際のThreads投稿や履歴保存を行わない）"
+        type: boolean
+        required: false
+        default: true
+      provider:
+        description: "商品取得アダプター（defaultはSecrets/VarsのDEAL_PROVIDERを使用）"
+        type: choice
+        required: false
+        default: "default"
+        options:
+          - "default"
+          - "yahoo"
+          - "rakuten"
+      max_posts:
+        description: "1回あたりの最大投稿数（空欄はデフォルト）"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: post-deals
+  cancel-in-progress: false
+
+jobs:
+  post-deals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run dealbot
+        env:
+          DEAL_PROVIDER: ${{ secrets.DEAL_PROVIDER || vars.DEAL_PROVIDER || 'yahoo' }}
+          SEARCH_KEYWORDS: ${{ secrets.SEARCH_KEYWORDS || vars.SEARCH_KEYWORDS || '' }}
+          MAX_KEYWORDS_PER_RUN: ${{ vars.MAX_KEYWORDS_PER_RUN || '3' }}
+          YAHOO_APP_ID: ${{ secrets.YAHOO_APP_ID }}
+          YAHOO_AFFILIATE_ID: ${{ secrets.YAHOO_AFFILIATE_ID }}
+          YAHOO_VC_SID: ${{ secrets.YAHOO_VC_SID }}
+          YAHOO_VC_PID: ${{ secrets.YAHOO_VC_PID }}
+          YAHOO_IS_DISCOUNTED: ${{ vars.YAHOO_IS_DISCOUNTED || 'true' }}
+          YAHOO_IN_STOCK: ${{ vars.YAHOO_IN_STOCK || 'true' }}
+          YAHOO_SHIPPING: ${{ vars.YAHOO_SHIPPING || 'free' }}
+          YAHOO_CONDITION: ${{ vars.YAHOO_CONDITION || 'new' }}
+          YAHOO_IMAGE_SIZE: "600"
+          YAHOO_SORT: ${{ vars.YAHOO_SORT || '-score' }}
+          YAHOO_GENRE_CATEGORY_ID: ${{ vars.YAHOO_GENRE_CATEGORY_ID || '' }}
+          RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
+          RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
+          RAKUTEN_AFFILIATE_ID: ${{ secrets.RAKUTEN_AFFILIATE_ID }}
+          RAKUTEN_ORIGIN: ${{ secrets.RAKUTEN_ORIGIN }}
+          RAKUTEN_REFERER: ${{ secrets.RAKUTEN_REFERER }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID || 'me' }}
+          MAX_POSTS_PER_RUN: ${{ vars.MAX_POSTS_PER_RUN || '2' }}
+          MAX_POSTS_PER_DAY: ${{ vars.MAX_POSTS_PER_DAY || '8' }}
+          MIN_DISCOUNT_RATE: ${{ vars.MIN_DISCOUNT_RATE || '15' }}
+          MIN_PRICE: ${{ vars.MIN_PRICE || '500' }}
+          MAX_PRICE: ${{ vars.MAX_PRICE || '100000' }}
+          INPUT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          INPUT_PROVIDER: ${{ github.event_name == 'workflow_dispatch' && inputs.provider || 'default' }}
+          INPUT_MAX_POSTS: ${{ github.event_name == 'workflow_dispatch' && inputs.max_posts || '' }}
+        run: |
+          ARGS=()
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=("--dry-run")
+          fi
+          if [ "$INPUT_PROVIDER" != "default" ] && [ -n "$INPUT_PROVIDER" ]; then
+            ARGS+=("--provider=${INPUT_PROVIDER}")
+          fi
+          if [ -n "$INPUT_MAX_POSTS" ]; then
+            ARGS+=("--max-posts=${INPUT_MAX_POSTS}")
+          fi
+          node src/index.js "${ARGS[@]}"
+
+      - name: Commit posted history
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+        run: |
+          if git diff --quiet data/posted-history.json; then
+            echo "data/posted-history.json に変更はありません。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/posted-history.json
+          git commit -m "chore: update posted-history.json [skip ci]"
+          git pull --rebase origin main
+          git push origin main

@@ -1,0 +1,80 @@
+name: Refresh Threads Long-Lived Token
+
+on:
+  schedule:
+    # 毎週日曜 JST 04:00（UTC 土曜 19:00）に60日長期トークンを自動延長
+    - cron: "0 19 * * 6"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "テスト実行（実際のトークン更新・Secret書換を行わない）"
+        type: boolean
+        required: false
+        default: true
+      force:
+        description: "24時間ガードを無視して強制更新する"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-threads-token
+  cancel-in-progress: false
+
+jobs:
+  refresh-token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Refresh token and update GitHub Secret
+        env:
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PAT_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          INPUT_FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || 'false' }}
+        run: |
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS=("--dry-run")
+          else
+            if [ -z "$GH_TOKEN" ]; then
+              echo "::error::Secrets に GH_PAT_SECRETS（Secrets書込権限付き Fine-grained PAT）が未設定です。トークン漏洩防止のため本番リフレッシュを中止します。SETUP_GUIDE.md を参照してください。"
+              exit 1
+            fi
+            ARGS=("--update-github-secret")
+          fi
+          if [ "$INPUT_FORCE" = "true" ]; then
+            ARGS+=("--force")
+          fi
+          node scripts/refresh-threads-token.mjs "${ARGS[@]}"
+
+      - name: Commit token metadata
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+        run: |
+          if git diff --quiet data/token-meta.json; then
+            echo "data/token-meta.json に変更はありません。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/token-meta.json
+          git commit -m "chore: update token-meta.json [skip ci]"
+          git pull --rebase origin main
+          git push origin main

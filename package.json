@@ -1,0 +1,22 @@
+{
+  "name": "dealbot",
+  "version": "1.0.0",
+  "description": "完全0円で動く Threads × Yahoo!ショッピング（楽天API切替対応）セール速報自動アフィリエイトBot",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dry-run": "node src/index.js --dry-run",
+    "dry-run:rakuten": "node src/index.js --dry-run --provider=rakuten",
+    "refresh-token": "node scripts/refresh-threads-token.mjs",
+    "refresh-token:dry-run": "node scripts/refresh-threads-token.mjs --dry-run",
+    "test": "node --test test/*.test.js",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0"
+  }
+}
